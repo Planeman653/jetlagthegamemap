@@ -28,7 +28,7 @@ button,input,select{font:inherit;color:inherit}
 #app{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
 #top{display:flex;align-items:center;gap:10px;padding:8px 14px;padding-top:max(8px,env(safe-area-inset-top));background:var(--card);border-bottom:1px solid var(--line);z-index:2}
 #top h1{font:700 22px/1 "Barlow Condensed",sans-serif;margin:0;letter-spacing:.01em}
-#top h1 i{font-style:normal;color:var(--acc)}
+#top h1 i{font-style:normal;color:var(--acc)}#top h1{white-space:nowrap}@media(max-width:480px){.city{display:none}}
 #count{margin-left:auto;font:700 20px/1 "Barlow Condensed",sans-serif;white-space:nowrap}
 #count small{font:500 12px Inter,sans-serif;color:var(--mute);margin-left:4px}
 #role{border:1px solid var(--line);background:var(--soft);border-radius:14px;padding:4px 10px;font:600 13px Inter,sans-serif;min-height:30px;cursor:pointer}
@@ -40,6 +40,11 @@ button,input,select{font:inherit;color:inherit}
 #load{position:absolute;inset:0;display:grid;place-items:center;background:var(--sea);font:600 18px "Barlow Condensed",sans-serif;z-index:500;color:#17191e}
 #hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:20px;font-size:14px;font-weight:600;z-index:700;display:none;white-space:nowrap}
 #hint.on{display:block}
+#pvleg{position:absolute;left:10px;top:10px;z-index:650;background:var(--card);border-radius:10px;padding:9px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25);font-size:13.5px;display:none;max-width:230px}
+#pvleg.on{display:block}#pvleg div{display:flex;align-items:center;gap:7px;margin-top:2px}#pvleg i{width:14px;height:14px;border-radius:4px;flex:none;opacity:.85}#pvleg b{margin-left:auto;padding-left:10px;white-space:nowrap}
+.ans .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;position:relative}
+.ans small{font-size:12px;font-weight:600;opacity:.85}
+.ans .sw{position:absolute;left:10px;top:50%;width:10px;height:10px;border-radius:3px;transform:translateY(-50%)}
 .leaflet-container{font:inherit;background:var(--sea)}
 .lbl{background:none;border:0}
 .lbl span{display:inline-block;transform:translate(8px,-50%);font:600 12px/1 Inter,sans-serif;white-space:nowrap;color:var(--ink);text-shadow:0 0 3px var(--land),0 0 3px var(--land),0 0 2px var(--land)}
@@ -52,8 +57,8 @@ button,input,select{font:inherit;color:inherit}
 .leaflet-control-attribution{font-size:11px}
 </style>
 <div id="app">
-  <header id="top"><h1>Seeker map <i>·</i> Sydney</h1><span id="count">–</span><button id="role" type="button" title="Switch between seeker and hider">Seeker</button><span id="sync" title="Connecting"></span></header>
-  <div id="mapwrap"><div id="map"></div><div id="hint"></div><div id="load">Loading Sydney…</div></div>
+  <header id="top"><h1>Seeker map<span class="city"> <i>·</i> Sydney</span></h1><span id="count">–</span><button id="role" type="button" title="Switch between seeker and hider">Seeker</button><span id="sync" title="Connecting"></span></header>
+  <div id="mapwrap"><div id="map"></div><div id="hint"></div><div id="pvleg" aria-live="polite"></div><div id="load">Loading Sydney…</div></div>
 <style>
 #sheet{background:var(--card);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:50dvh;z-index:2;padding-bottom:env(safe-area-inset-bottom)}
 #sheet.min #pane{display:none}
@@ -231,6 +236,29 @@ function draftQ(a){let q=null;
   return q}
 function hiderAnswer(){const q=draftQ(POS[f.k]);if(!q||!f.h)return null;const ok=fitsHider(q);if(ok==null)return null;q.a=ok?POS[f.k]:NEG[f.k];return q}
 
+/* ---------- answer preview (seeker) ---------- */
+const ALAB={radar:['Inside','Outside'],thermo:['Hotter','Colder'],match:['Same','Different'],measure:['Closer','Further']};
+const PY='#2f7de1',PN='#e08a12';
+let pv=null,pvKey='',pvHide='',pvL,pvFit='';
+function updPreview(){let q=null;if(ready&&role==='seeker'&&tab==='ask'&&canAsk())q=draftQ(POS[f.k]);
+  const key=q?JSON.stringify(q):'';if(key===pvKey)return;pvKey=key;pv=null;
+  if(q&&key!==pvHide){const P=qPred(q);if(P){const R=zoneR();let y=0,n=0;
+    for(const st of alive){let a=false,b=false;
+      if(P.s){a=P.s(st);b=!a}else for(const[ox,oy]of SAMP){const x=st.x+ox*R,yy=st.y+oy*R;if(!inMask(areaMask,x,yy)||!geo.every(g=>g(x,yy)))continue;if(P.g(x,yy))a=true;else b=true;if(a&&b)break}
+      st.pv=a&&b?'b':a?'y':'n';if(a)y++;if(b)n++}
+    pv={P,y,n,k:f.k};
+    const fk=[f.k,f.r,f.c,f.mc,f.line,f.nl].join('|');if(fk!==pvFit){pvFit=fk;try{
+      if(f.k==='radar')map.flyToBounds(L.latLng(f.p).toBounds(2*f.r),{padding:[24,24],maxZoom:15,duration:.6});
+      else{const z=alive.filter(st=>st.pv);if(z.length)map.flyToBounds(L.latLngBounds(z.map(st=>[st.lat,st.lon])).pad(.08),{padding:[24,24],maxZoom:15,duration:.6})}}catch(e){}}}}
+  if(!pv)for(const st of stations)st.pv=null;
+  if(pvL)pvL.redraw();if(zoneL)drawZones();legend()}
+function legend(){const el=$('#pvleg');if(!pv){el.classList.remove('on');return}const[a,b]=ALAB[pv.k];
+  el.innerHTML=`<span class="lab" style="margin:0 0 4px">If the answer is…</span><div><i style="background:${PY}"></i>${a}<b>${pv.y} zone${pv.y===1?'':'s'}</b></div><div><i style="background:${PN}"></i>${b}<b>${pv.n} zone${pv.n===1?'':'s'}</b></div>${pv.P.s?'<span class="note" style="margin:4px 0 0">Checked by station, so only the rings change colour.</span>':''}`;el.classList.add('on')}
+const PvLayer=L.GridLayer.extend({createTile(c){const t=document.createElement('canvas');t.width=t.height=256;if(!ready||!pv||!pv.P.g)return t;const g=t.getContext('2d'),S=4,N=64,nw=c.scaleBy(L.point(256,256)),xs=[],ys=[],P=pv.P.g;
+  for(let i=0;i<N;i++){const ll=map.unproject(L.point(nw.x+i*S+2,nw.y+i*S+2),c.z);xs[i]=(ll.lng-LON0)*KX;ys[i]=(ll.lat-LAT0)*KY}
+  g.globalAlpha=.32;for(let j=0;j<N;j++){let run=-1,cur=0;for(let i=0;i<=N;i++){let v=0;if(i<N&&inMask(landMask,xs[i],ys[j])&&!shade(xs[i],ys[j]))v=P(xs[i],ys[j])?1:2;
+    if(v!==cur){if(cur){g.fillStyle=cur===1?PY:PN;g.fillRect(run*S,j*S,(i-run)*S,S)}cur=v;run=i}}}return t}});
+
 /* ---------- gps ---------- */
 function startGps(){if(!navigator.geolocation){gpsState='none';return}gpsState='wait';
   try{navigator.geolocation.watchPosition(p=>{gps=[+p.coords.latitude.toFixed(6),+p.coords.longitude.toFixed(6),p.coords.accuracy];gpsState='on';onGps()},
@@ -263,8 +291,9 @@ const Veil=L.GridLayer.extend({createTile(c){const t=document.createElement('can
   for(let i=0;i<N;i++){const ll=map.unproject(L.point(nw.x+i*S+2,nw.y+i*S+2),c.z);xs[i]=(ll.lng-LON0)*KX;ys[i]=(ll.lat-LAT0)*KY}
   g.fillStyle=col.veil;for(let j=0;j<N;j++){let run=-1;for(let i=0;i<=N;i++){const bad=i<N&&shade(xs[i],ys[j]);if(bad&&run<0)run=i;if(!bad&&run>=0){g.fillRect(run*S,j*S,(i-run)*S,S);run=-1}}}return t}});
 function drawZones(){zoneL.clearLayers();const R=zoneR();
-  for(const s of alive)L.circle([s.lat,s.lon],{radius:R,renderer:zR,color:col.acc,weight:1.5,fillColor:col.acc,fillOpacity:.06,interactive:false}).addTo(zoneL);
-  stMarks.forEach(({s,m})=>m.setStyle(s.alive?{radius:5,color:col.card,weight:2,fillColor:col.acc,fillOpacity:1}:s.cand?{radius:3.5,color:col.card,weight:1,fillColor:col.mute,fillOpacity:.9}:{radius:2.5,color:col.card,weight:0,fillColor:col.mute,fillOpacity:.45}));
+  const zc=s=>pv&&s.pv?(s.pv==='y'?PY:s.pv==='n'?PN:col.ink):col.acc;
+  for(const s of alive)L.circle([s.lat,s.lon],{radius:R,renderer:zR,color:zc(s),weight:pv?2:1.5,dashArray:pv&&s.pv==='b'?'5 4':null,fillColor:zc(s),fillOpacity:pv?.12:.06,interactive:false}).addTo(zoneL);
+  stMarks.forEach(({s,m})=>m.setStyle(s.alive?{radius:5,color:col.card,weight:2,fillColor:zc(s),fillOpacity:1}:s.cand?{radius:3.5,color:col.card,weight:1,fillColor:col.mute,fillOpacity:.9}:{radius:2.5,color:col.card,weight:0,fillColor:col.mute,fillOpacity:.45}));
   labels()}
 function labels(){lblL.clearLayers();const z=map.getZoom();if(z<13)return;const b=map.getBounds().pad(.2);
   for(const s of stations){if(!(s.alive||z>=15&&s.cand))continue;if(!b.contains([s.lat,s.lon]))continue;
@@ -278,7 +307,7 @@ function drawQs(){qL.clearLayers();const o={renderer:qR,interactive:false};
   if(role==='hider'&&f.h){L.circleMarker(f.h,{renderer:qR,radius:11,color:col.ink,weight:3,fillColor:col.acc,fillOpacity:1,interactive:false}).addTo(draftL);L.circle(f.h,{renderer:qR,radius:zoneR(),color:col.ink,weight:2,dashArray:'3 4',fill:false,interactive:false}).addTo(draftL)}}
 const pin=(p,l,end)=>L.circleMarker(p,{renderer:qR,radius:end?5:4,color:col.ink,weight:2,fillColor:end?col.ink:col.card,fillOpacity:1,interactive:false}).addTo(l);
 let zR,qR;
-function refresh(){if(!ready)return;compile();veil.redraw();drawZones();drawQs();
+function refresh(){if(!ready)return;compile();pvKey='';updPreview();veil.redraw();drawZones();drawQs();
   $('#count').innerHTML=alive.length+'<small>of '+cands+' zones</small>';$('#nq').textContent=Object.keys(S.qs).length;if(tab!=='ask')render()}
 
 /* ---------- popups ---------- */
@@ -344,13 +373,13 @@ function askPane(){const K=[['radar','Radar'],['thermo','Thermo'],['match','Matc
     else if(f.mc==='namelen')h+=`<div class="fld"><span class="lab">Your station</span><input list="stl" data-st="nl" placeholder="Type your station" autocomplete="off"><input type="number" id="nl" min="1" placeholder="or letter count" value="${esc(f.nl)}" style="margin-top:6px"></div>`;
     else h+=locRow('p',me)}
   if(f.k==='measure')h+=`<div class="fld"><label for="mc2">Compared to me, are you closer to or further from the nearest …</label><select id="mc2">${MEAS.map(c=>`<option value="${c}" ${f.c===c?'selected':''}>${CAT[c]}</option>`).join('')}</select></div>`+locRow('p',me);
-  const pv=preview();if(pv)h+=`<div class="prev">${pv}</div>`;
+  const pvt=preview();if(pvt)h+=`<div class="prev">${pvt}</div>`;
   const A={radar:[['yes','Yes · inside'],['no','No · outside']],thermo:[['hotter','Hotter'],['colder','Colder']],match:[['yes','Yes · same'],['no','No · different']],measure:[['closer','Closer'],['further','Further']]}[f.k];
   const ok=canAsk();
   if(role==='hider'){const q=hiderAnswer(),lab=q&&A.find(x=>x[0]===q.a)[1];
     h+=q?`<div class="ansbig"><span class="lab">Your answer</span><b>${lab}</b></div><div class="ans" style="grid-template-columns:1fr"><button class="btn" data-a="ans" data-v="${q.a}">Log this answer for the seekers</button></div>`
       :`<p class="note">${f.h?'Set the seeker\'s details above to work out your answer.':'Set your hiding spot first.'}</p>`}
-  else h+=`<span class="lab" style="margin-top:16px">Hider's answer</span><div class="ans">${A.map(([v,l])=>`<button class="btn ${v===A[0][0]?'pri':''}" data-a="ans" data-v="${v}" ${ok?'':'disabled'}>${l}</button>`).join('')}</div>`;
+  else h+=`<span class="lab" style="margin-top:16px">Hider's answer</span><div class="ans">${A.map(([v,l],i)=>`<button class="btn ${i?'':'pri'}" data-a="ans" data-v="${v}" ${ok?'':'disabled'}><span class="sw" style="background:${i?PN:PY}"></span>${l}${pv?`<small>${i?pv.n:pv.y} left</small>`:''}</button>`).join('')}</div>${pv?'<p class="note">The map shows how each answer would split it: blue for the first answer, orange for the second. Rings drawn dashed survive either way.</p>':''}`;
   h+=gpsNote();
   if(f.k==='match'&&['line','namelen'].includes(f.mc))h+=`<p class="note">This one is checked against stations: a whole zone stays or goes.</p>`;
   if(f.k==='measure'&&f.c==='coast')h+=`<p class="note">Coastline means the open ocean and Botany Bay shore. Harbour and river shores count under Body of water.</p>`;
@@ -382,7 +411,7 @@ function gamePane(){const st=S.settings;const all=!st.area||!st.area.length;
   <div class="fld"><span class="lab">Sharing</span><p class="note" style="margin-top:0">${db?'Live: every phone with this page open sees the same questions and settings. Share the page and give seekers access to contribute.':inClaude()?'This device only: shared sync isn\'t available here, so questions stay on this phone.':`This copy keeps questions on this phone only. For live sharing between phones use the Claude version.`}</p></div>
   <div class="fld"><button class="btn ${confirmNew?'pri':''}" data-a="new">${confirmNew?'Tap again to clear all questions':'New round — clear questions'}</button></div>
   <p class="note">Map data © OpenStreetMap contributors. Stations, parks and places are from OpenStreetMap and may be missing or out of date; check anything that decides a zone.</p>`}
-function render(){const p=$('#pane');p.innerHTML={ask:askPane,log:logPane,zones:zonesPane,game:gamePane}[tab]()}
+function render(){updPreview();const p=$('#pane');p.innerHTML={ask:askPane,log:logPane,zones:zonesPane,game:gamePane}[tab]()}
 function selTab(t){if(t===tab&&innerWidth<900){$('#sheet').classList.toggle('min');return}$('#sheet').classList.remove('min');tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));if(t!=='ask'){f.armed=null;hint()}render()}
 
 /* ---------- data ops ---------- */
@@ -406,7 +435,7 @@ $('#pane').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(
   if(a==='role'){setRole(b.dataset.k);return}
   if(a==='r')f.r=+b.dataset.v;
   if(a==='tr')f.tr=+b.dataset.v;
-  if(a==='ans'){const q=draftQ(b.dataset.v);if(!q)return;q.by=role;
+  if(a==='ans'){const q=draftQ(b.dataset.v);if(!q)return;q.by=role;if(role==='seeker')pvHide=JSON.stringify(draftQ(POS[f.k]));
     putQ(q);toast('Saved — map updated');if(f.k==='thermo'&&role==='seeker'){f.p1=f.p2;f.auto.p1=false;if(!f.auto.p2)f.p2=null}}
   if(a==='tog'){const q=S.qs[b.dataset.id];if(q)putQ({...q,on:q.on===false})}
   if(a==='del')delQ(b.dataset.id);
@@ -444,6 +473,7 @@ async function boot(){
   [['veil',420],['qs',430],['zones',440]].forEach(([n,z])=>{map.createPane(n).style.zIndex=z;map.getPane(n).style.pointerEvents='none'});
   drawBase();
   veil=new Veil({pane:'veil',updateWhenZooming:false,keepBuffer:1}).addTo(map);
+  map.createPane('pv').style.zIndex=425;map.getPane('pv').style.pointerEvents='none';pvL=new PvLayer({pane:'pv',updateWhenZooming:false,keepBuffer:1}).addTo(map);
   zR=L.canvas({pane:'zones',padding:.4});qR=L.canvas({pane:'qs',padding:.4});
   zoneL=L.layerGroup().addTo(map);qL=L.layerGroup().addTo(map);draftL=L.layerGroup().addTo(map);lblL=L.layerGroup().addTo(map);
   const sR=L.canvas({padding:.4});map.createPane('st').style.zIndex=450;const stR=L.canvas({pane:'st',padding:.4});
@@ -452,6 +482,7 @@ async function boot(){
   map.on('moveend zoomend',labels);
   const Loc=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','locbtn');b.type='button';b.title='Show my location';b.setAttribute('aria-label','Show my location');b.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';L.DomEvent.disableClickPropagation(b);b.onclick=locate;return b}});
   new Loc({position:'bottomright'}).addTo(map);startGps();
+  const mro=new ResizeObserver(()=>map.invalidateSize({pan:false}));mro.observe($('#map'));
   const mq=matchMedia('(prefers-color-scheme: dark)');const re=()=>{readCols();drawBase();refresh()};mq.addEventListener?.('change',re);new MutationObserver(re).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
   ready=true;$('#load').remove();$('#role').onclick=()=>setRole(role==='hider'?'seeker':'hider');if(role==='hider')f.auto.p=f.auto.p2=false;roleUi();refresh();connect()}
 function setRole(r){role=r;try{localStorage.setItem('jlrole',role)}catch(e){}f.armed=null;f.p=f.p1=f.p2=null;
