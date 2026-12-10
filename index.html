@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seeker Map Sydney</title>
+<meta name="claude:search" content="A live seeker map for a transit hide-and-seek game played in Sydney. Seekers log radar, thermometer, matching and measuring questions and the map shades out every area the hider can no longer be in, leaving only the possible hiding zones around stations. Full-screen map with a bottom sheet of question forms, a question log, remaining zones and game settings, shared live between phones.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a field tool for people walking between platforms: fast, legible, no fuss
+   IDEA: a laminated transit map the seekers shade in with a marker as answers come back
+   PICTURE: the live map itself, filling the screen; vermilion rings are the zones still in play
+   COLOUR and TYPE: paper land, harbour blue, vermilion zones, ink veil; Barlow Condensed for signage, Inter for text
+   LAYOUT: map fills the screen; bottom sheet on phones, side panel from 900px */
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf7,#15171c);--ink:light-dark(#17191e,#eceae4);--mute:light-dark(#5b606c,#a2a6b1);--line:light-dark(#e3e0d7,#2c3039);--card:light-dark(#ffffff,#1d2027);--soft:light-dark(#f1eee6,#23272f);--acc:light-dark(#d93d22,#ff6a4d);--acc-ink:#fff;--sea:light-dark(#aacde3,#1b3042);--land:light-dark(#f4f1e9,#272b32);--park:light-dark(#d4e5c4,#2c3b2d);--road:light-dark(#ffffff,#3a3f48);--rail:light-dark(#3b3f48,#8d93a0);--veil:light-dark(rgba(24,27,36,.5),rgba(4,5,8,.62));--ok:light-dark(#1d7f55,#4cc38a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
+#top{display:flex;align-items:center;gap:10px;padding:8px 14px;padding-top:max(8px,env(safe-area-inset-top));background:var(--card);border-bottom:1px solid var(--line);z-index:2}
+#top h1{font:700 22px/1 "Barlow Condensed",sans-serif;margin:0;letter-spacing:.01em}
+#top h1 i{font-style:normal;color:var(--acc)}
+#count{margin-left:auto;font:700 20px/1 "Barlow Condensed",sans-serif;white-space:nowrap}
+#count small{font:500 12px Inter,sans-serif;color:var(--mute);margin-left:4px}
+#role{border:1px solid var(--line);background:var(--soft);border-radius:14px;padding:4px 10px;font:600 13px Inter,sans-serif;min-height:30px;cursor:pointer}
+#role.hid{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#sync{width:10px;height:10px;border-radius:50%;background:#9aa0ab;flex:none}
+#sync.live{background:var(--ok)}#sync.local{background:#d99a1b}
+#mapwrap{position:relative}
+#map{position:absolute;inset:0;background:var(--sea)}
+#load{position:absolute;inset:0;display:grid;place-items:center;background:var(--sea);font:600 18px "Barlow Condensed",sans-serif;z-index:500;color:#17191e}
+#hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:20px;font-size:14px;font-weight:600;z-index:700;display:none;white-space:nowrap}
+#hint.on{display:block}
+.leaflet-container{font:inherit;background:var(--sea)}
+.lbl{background:none;border:0}
+.lbl span{display:inline-block;transform:translate(8px,-50%);font:600 12px/1 Inter,sans-serif;white-space:nowrap;color:var(--ink);text-shadow:0 0 3px var(--land),0 0 3px var(--land),0 0 2px var(--land)}
+.lbl.dead span{color:var(--mute);font-weight:500}
+.leaflet-popup-content-wrapper{background:var(--card);color:var(--ink);border-radius:10px}
+.leaflet-popup-tip{background:var(--card)}
+.leaflet-popup-content{margin:12px 14px;min-width:190px}
+.pop b{font:700 19px/1.1 "Barlow Condensed",sans-serif;display:block}
+.pop .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.leaflet-control-attribution{font-size:11px}
+</style>
+<div id="app">
+  <header id="top"><h1>Seeker map <i>·</i> Sydney</h1><span id="count">–</span><button id="role" type="button" title="Switch between seeker and hider">Seeker</button><span id="sync" title="Connecting"></span></header>
+  <div id="mapwrap"><div id="map"></div><div id="hint"></div><div id="load">Loading Sydney…</div></div>
+<style>
+#sheet{background:var(--card);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:50dvh;z-index:2;padding-bottom:env(safe-area-inset-bottom)}
+#sheet.min #pane{display:none}
+#tabs{display:flex;border-bottom:1px solid var(--line)}
+#tabs button{flex:1;border:0;background:none;padding:11px 4px 9px;font:700 17px/1 "Barlow Condensed",sans-serif;color:var(--mute);border-bottom:3px solid transparent;min-height:44px;cursor:pointer}
+#tabs button[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+#tabs b{font:600 11px Inter,sans-serif;background:var(--soft);border-radius:9px;padding:1px 6px;margin-left:4px;vertical-align:2px}
+#pane{overflow-y:auto;padding:14px 14px 18px;overscroll-behavior:contain}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--soft);padding:4px;border-radius:10px}
+.seg button{border:0;background:none;border-radius:7px;padding:9px 2px;font-weight:600;font-size:13.5px;min-height:40px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.fld{margin-top:14px}
+.fld>label,.lab{display:block;font-size:12.5px;font-weight:600;color:var(--mute);margin-bottom:6px}
+.loc{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.loc .v{flex:1 1 120px;font-weight:600;padding:9px 11px;border-radius:8px;background:var(--soft);min-height:40px;display:flex;align-items:center}
+.loc .v.empty{color:var(--mute);font-weight:500}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:9px 12px;min-height:40px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.on{border-color:var(--acc);color:var(--acc)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.sm{min-height:34px;padding:6px 10px;font-size:13.5px}
+.btn:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=number],input:not([type]),select{width:100%;font-size:16px;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--card);min-height:42px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips .btn{min-height:38px;padding:7px 11px}
+.prev{margin-top:14px;padding:10px 12px;border-left:3px solid var(--acc);background:var(--soft);border-radius:0 8px 8px 0;font-size:14px}
+.ans{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.ans .btn{min-height:52px;font-size:16px}
+.note{font-size:12.5px;color:var(--mute);margin-top:10px}
+.log{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.log li.off{opacity:.45}
+.tag{font:700 13px/1 "Barlow Condensed",sans-serif;text-transform:none;background:var(--ink);color:var(--bg);border-radius:5px;padding:5px 6px;min-width:52px;text-align:center}
+.log .t{font-weight:600}.log .s{font-size:12.5px;color:var(--mute)}
+.pill{font-weight:700;color:var(--acc)}
+.acts{display:flex;gap:4px}
+.zl{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.zl button{text-align:left;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 10px;cursor:pointer;min-height:44px}
+.zl b{display:block;font-size:14px}.zl small{color:var(--mute);font-size:12px}
+.chk{display:flex;align-items:center;gap:8px;padding:6px 0;min-height:36px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.cols{columns:2 150px;column-gap:14px}
+.empty{color:var(--mute);padding:18px 0;text-align:center}
+.ansbig{margin-top:14px;padding:12px 14px;border-radius:10px;background:var(--ink);color:var(--bg)}.ansbig .lab{color:inherit;opacity:.7;margin:0 0 2px}.ansbig b{font:700 30px/1.1 "Barlow Condensed",sans-serif}
+.fit{font-size:12.5px;font-weight:600;margin-top:2px}.fit.y{color:var(--ok)}.fit.n{color:var(--acc)}
+.locbtn{width:44px;height:44px;border-radius:10px;border:0;background:var(--card);color:var(--ink);box-shadow:0 1px 5px rgba(0,0,0,.3);display:grid;place-items:center;cursor:pointer}
+#pane a{color:var(--acc)}
+#toast{position:fixed;left:50%;bottom:calc(52dvh + 6px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;display:none;gap:12px;align-items:center;z-index:900;font-weight:500;max-width:92vw}
+#toast.on{display:flex}#toast button{background:none;border:0;color:var(--acc);font-weight:700;cursor:pointer;min-height:32px}
+@media(min-width:900px){
+  #app{grid-template-columns:400px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  #top{grid-column:1/-1}
+  #mapwrap{grid-column:2;grid-row:2}
+  #sheet{grid-column:1;grid-row:2;max-height:none;border-top:0;border-right:1px solid var(--line)}
+  #toast{bottom:20px}
+}
+</style>
+  <section id="sheet">
+    <nav id="tabs" role="tablist">
+      <button role="tab" data-tab="ask" aria-selected="true">Ask</button>
+      <button role="tab" data-tab="log">Log<b id="nq">0</b></button>
+      <button role="tab" data-tab="zones">Zones</button>
+      <button role="tab" data-tab="game">Game</button>
+    </nav>
+    <div id="pane"></div>
+  </section>
+</div>
+<div id="toast"><span id="tmsg"></span><button id="tundo">Undo</button></div>
+<datalist id="stl"></datalist>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LAT0=-33.87,LON0=151.05,RAD=Math.PI/180,KX=111320*Math.cos(LAT0*RAD),KY=110574,MI=1609.34;
+const PX=(lat,lon)=>[(lon-LON0)*KX,(lat-LAT0)*KY];
+const lc=c=>CAT[c].toLowerCase().replace('(lga)','(LGA)').replace(/^council \(LGA\)$/,'council');
+const fmtD=m=>S.settings.units==='mi'?(m/MI).toFixed(m<MI*10?2:1)+' mi':m<1000?Math.round(m)+' m':(m/1000).toFixed(m<10000?1:0)+' km';
+const letters=n=>(n.match(/\p{L}/gu)||[]).length;
+const MODES={train:'Train',metro:'Metro',lightrail:'Light rail',ferry:'Ferry'};
+const SIZES={small:'Small',medium:'Medium',large:'Large'};
+const UNITS={
+  km:{l:'Kilometres',radar:[[500,'0.5 km'],[1000,'1 km'],[2000,'2 km'],[5000,'5 km'],[10000,'10 km'],[15000,'15 km'],[40000,'40 km']],thermo:[[1000,'1 km'],[5000,'5 km'],[15000,'15 km']],zone:{small:500,medium:500,large:1000}},
+  mi:{l:'Miles (official cards)',radar:[[.25,'¼ mi'],[.5,'½ mi'],[1,'1 mi'],[3,'3 mi'],[5,'5 mi'],[10,'10 mi'],[25,'25 mi']].map(([v,l])=>[v*MI,l]),thermo:[[.5,'½ mi'],[3,'3 mi'],[10,'10 mi']].map(([v,l])=>[v*MI,l]),zone:{small:.25*MI,medium:.25*MI,large:.5*MI}}};
+const U=()=>UNITS[S.settings.units]||UNITS.km;
+const zoneR=sz=>!sz&&S.settings.zr>0?S.settings.zr:U().zone[sz||S.settings.size]||U().zone.small;
+const GH='https://planeman653.github.io/jetlagthegamemap/';
+const CAT={airport:'Commercial airport',rail:'Rail station',coast:'Coastline',water:'Body of water',lgab:'Council (LGA) border',lga:'Council (LGA)',suburb:'Suburb',mountain:'Mountain',park:'Park',amusement:'Amusement park',zoo:'Zoo',aquarium:'Aquarium',golf:'Golf course',museum:'Museum',cinema:'Movie theatre',hospital:'Hospital',library:'Library',consulate:'Foreign consulate',line:'Transit line',namelen:"Station name's length"};
+const MATCH=['line','namelen','airport','lga','suburb','mountain','park','amusement','zoo','aquarium','golf','museum','cinema','hospital','library','consulate'];
+const MEAS=['airport','rail','coast','water','lgab','mountain','park','amusement','zoo','aquarium','golf','museum','cinema','hospital','library','consulate'];
+const DEF={size:'small',units:'km',zr:0,modes:['train','metro','lightrail'],area:[]};
+
+let B,F,map,ready=false,db=null,qref=null,sref=null;
+let S={settings:{...DEF},qs:{}};
+let stations=[],lines=[],regions={lga:[],suburb:[]},feats={},alive=[],aliveKD=null,geo=[],cands=0,areaMask=null;
+let landMask=null,areaKey=null,tab='ask',f={k:'radar',r:1000,c:'hospital',mc:'line',line:'',nl:'',armed:null,tr:1000,h:null,auto:{p:true,p1:false,p2:true,h:true}};
+let role='seeker',gps=null,gpsState='off',gpsL=null,lastGps=null;
+try{role=localStorage.getItem('jlrole')==='hider'?'hider':'seeker';const h=JSON.parse(localStorage.getItem('jlhs')||'null');if(h&&h.p){f.h=h.p;f.auto.h=!!h.auto}}catch(e){}
+const saveH=()=>{try{localStorage.setItem('jlhs',JSON.stringify({p:f.h,auto:f.auto.h}))}catch(e){}};
+
+/* ---------- geometry ---------- */
+function dec(r){const o=[];let x=0,y=0;for(let i=0;i<r.length;i+=2){x+=r[i];y+=r[i+1];o.push([y/1e5,x/1e5])}return o}
+function projPoly(p){const rings=p.map(r=>{let x=0,y=0;const o=new Float64Array(r.length);for(let i=0;i<r.length;i+=2){x+=r[i];y+=r[i+1];o[i]=(x/1e5-LON0)*KX;o[i+1]=(y/1e5-LAT0)*KY}return o});
+  const e=rings[0];let a=1e9,b=1e9,c=-1e9,d=-1e9;for(let i=0;i<e.length;i+=2){a=Math.min(a,e[i]);c=Math.max(c,e[i]);b=Math.min(b,e[i+1]);d=Math.max(d,e[i+1])}return{rings,bb:[a,b,c,d]}}
+function inPoly(P,x,y){if(x<P.bb[0]||x>P.bb[2]||y<P.bb[1]||y>P.bb[3])return false;let c=false;
+  for(const r of P.rings)for(let i=0,j=r.length-2;i<r.length;j=i,i+=2){const yi=r[i+1],yj=r[j+1];if((yi>y)!==(yj>y)&&x<(r[j]-r[i])*(y-yi)/(yj-yi)+r[i])c=!c}return c}
+function kd(xs,ys,ids){const n=xs.length,idx=Array.from({length:n},(_,i)=>i);
+  const build=(lo,hi,ax)=>{if(hi-lo<2)return;const sub=idx.slice(lo,hi).sort((a,b)=>ax?ys[a]-ys[b]:xs[a]-xs[b]);for(let i=0;i<sub.length;i++)idx[lo+i]=sub[i];const m=(lo+hi)>>1;build(lo,m,1-ax);build(m+1,hi,1-ax)};
+  build(0,n,0);const X=new Float64Array(n),Y=new Float64Array(n),I=new Int32Array(n);idx.forEach((k,i)=>{X[i]=xs[k];Y[i]=ys[k];I[i]=ids?ids[k]:k});return{X,Y,I,n}}
+function near(T,x,y){let best=Infinity,bi=-1;const go=(lo,hi,ax)=>{if(lo>=hi)return;const m=(lo+hi)>>1,dx=T.X[m]-x,dy=T.Y[m]-y,d=dx*dx+dy*dy;if(d<best){best=d;bi=m}
+  const df=ax?y-T.Y[m]:x-T.X[m];if(df<0){go(lo,m,1-ax);if(df*df<best)go(m+1,hi,1-ax)}else{go(m+1,hi,1-ax);if(df*df<best)go(lo,m,1-ax)}};
+  go(0,T.n,0);return bi<0?[Infinity,-1]:[Math.sqrt(best),T.I[bi]]}
+// raster masks (40 m) for game area and admin regions
+let MW,MH,MXmin,MYmin;const MR=40;
+function makeMask(polys){const c=document.createElement('canvas');c.width=MW;c.height=MH;const g=c.getContext('2d');g.fillStyle='#000';g.beginPath();
+  for(const P of polys)for(const r of P.rings){for(let i=0;i<r.length;i+=2){const X=(r[i]-MXmin)/MR,Y=MH-(r[i+1]-MYmin)/MR;i?g.lineTo(X,Y):g.moveTo(X,Y)}g.closePath()}
+  g.fill('evenodd');const d=g.getImageData(0,0,MW,MH).data,m=new Uint8Array(MW*MH);for(let i=0;i<m.length;i++)m[i]=d[i*4+3]>127;return m}
+function inMask(m,x,y){const i=Math.floor((x-MXmin)/MR),j=Math.floor(MH-(y-MYmin)/MR);return i>=0&&j>=0&&i<MW&&j<MH&&m[j*MW+i]===1}
+
+/* ---------- features ---------- */
+function ptsFeature(list,names){const xs=[],ys=[];list.forEach(p=>{const[x,y]=PX(p[0],p[1]);xs.push(x);ys.push(y)});const T=kd(xs,ys);return{near:(x,y)=>near(T,x,y),name:i=>names?names[i]:'',n:list.length}}
+function sampled(flat,id){const o=[];for(let i=0;i<flat.length;i+=2)o.push([flat[i],flat[i+1]]);return o}
+function feat(c){if(feats[c])return feats[c];let R;
+  if(F.poi[c])R=ptsFeature(F.poi[c].map(p=>[p.lat,p.lon]),F.poi[c].map(p=>p.n));
+  else if(c==='rail'){const l=stations.filter(s=>s.m.includes('train')||s.m.includes('metro'));R=ptsFeature(l.map(s=>[s.lat,s.lon]),l.map(s=>s.n))}
+  else if(c==='coast')R=ptsFeature(sampled(F.coast),null);
+  else if(c==='water')R=ptsFeature(sampled(F.coast).concat(sampled(F.water)),null);
+  else if(c==='lgab')R=ptsFeature(sampled(F.lgab),null);
+  else if(c==='park'){const P=F.parks.map(p=>p.p.map(projPoly)),xs=[],ys=[],ids=[],cell=1000,grid=new Map();
+    P.forEach((polys,k)=>polys.forEach(pp=>{const r=pp.rings[0];for(let i=0;i<r.length;i+=2){const j=(i+2)%r.length,dx=r[j]-r[i],dy=r[j+1]-r[i+1],L=Math.hypot(dx,dy),n=Math.max(1,Math.ceil(L/40));for(let t=0;t<n;t++){xs.push(r[i]+dx*t/n);ys.push(r[i+1]+dy*t/n);ids.push(k)}}
+      const[a,b,c2,d]=pp.bb;for(let gx=Math.floor(a/cell);gx<=Math.floor(c2/cell);gx++)for(let gy=Math.floor(b/cell);gy<=Math.floor(d/cell);gy++){const key=gx*1e5+gy;let L=grid.get(key);if(!L)grid.set(key,L=[]);L.push([k,pp])}}));
+    const T=kd(xs,ys,ids);R={near:(x,y)=>{const L=grid.get(Math.floor(x/cell)*1e5+Math.floor(y/cell));if(L)for(const[k,pp]of L)if(inPoly(pp,x,y))return[0,k];return near(T,x,y)},name:i=>F.parks[i]?.n||'',n:P.length}}
+  return feats[c]=R}
+function regionAt(kind,x,y){return regions[kind].find(r=>r.polys.some(P=>inPoly(P,x,y)))}
+function nearestStation(lat,lon){const[x,y]=PX(lat,lon);let b=null,bd=Infinity;for(const s of stations){const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;b=s}}return[b,bd]}
+const where=p=>{if(!p)return'';const[s,d]=nearestStation(p[0],p[1]);return d<150?'at '+s.n:'near '+s.n+' ('+fmtD(d)+')'};
+
+/* ---------- evaluation ---------- */
+const SAMP=(()=>{const o=[[0,0]];[[.35,8],[.7,14],[.98,22]].forEach(([r,n])=>{for(let i=0;i<n;i++){const a=i/n*2*Math.PI;o.push([r*Math.cos(a),r*Math.sin(a)])}});return o})();
+const activeQs=()=>Object.values(S.qs).filter(q=>q&&q.on!==false).sort((a,b)=>a.ts-b.ts);
+function qPred(q){const yes=q.a==='yes';
+  if(q.k==='radar'){const[sx,sy]=PX(...q.p),r2=q.r*q.r;return{g:(x,y)=>(((x-sx)**2+(y-sy)**2)<=r2)===yes}}
+  if(q.k==='thermo'){const[ax,ay]=PX(...q.p1),[bx,by]=PX(...q.p2),h=q.a==='hotter';return{g:(x,y)=>(((x-bx)**2+(y-by)**2)<((x-ax)**2+(y-ay)**2))===h}}
+  if(q.k==='measure'){const Fe=feat(q.c),[sx,sy]=PX(...q.p),d0=Fe.near(sx,sy)[0],c=q.a==='closer';return{g:(x,y)=>(Fe.near(x,y)[0]<d0)===c}}
+  if(q.k==='match'){
+    if(q.c==='line')return{s:s=>s.l.includes(q.line)===yes};
+    if(q.c==='namelen')return{s:s=>(letters(s.n)===+q.nl)===yes};
+    if(q.c==='lga'||q.c==='suburb'){const[sx,sy]=PX(...q.p),R=regionAt(q.c,sx,sy);if(!R)return null;R.mask=R.mask||makeMask(R.polys);const m=R.mask;return{g:(x,y)=>inMask(m,x,y)===yes}}
+    const Fe=feat(q.c),[sx,sy]=PX(...q.p),id=Fe.near(sx,sy)[1];return{g:(x,y)=>(Fe.near(x,y)[1]===id)===yes}}
+  if(q.k==='manual')return{s:s=>s.key!==q.s};return null}
+function compile(){geo=[];const rules=[];
+  for(const q of activeQs()){const P=qPred(q);if(!P)continue;if(P.g)geo.push(P.g);else rules.push(P.s)}
+  const st=S.settings,mods=st.modes||[],R=zoneR();
+  const sel=st.area&&st.area.length?regions.lga.filter(r=>st.area.includes(r.n)):regions.lga;
+  if(!landMask)landMask=makeMask(regions.lga.flatMap(r=>r.polys));
+  const ak=sel.map(r=>r.n).join('|');if(ak!==areaKey){areaKey=ak;areaMask=makeMask(sel.flatMap(r=>r.polys))}
+  cands=0;alive=[];
+  for(const s of stations){s.cand=s.m.some(m=>mods.includes(m))&&inMask(areaMask,s.x,s.y);s.alive=false;if(!s.cand)continue;cands++;
+    s.alive=rules.every(r=>r(s))&&SAMP.some(([ox,oy])=>{const x=s.x+ox*R,y=s.y+oy*R;return inMask(areaMask,x,y)&&geo.every(g=>g(x,y))});if(s.alive)alive.push(s)}
+  aliveKD=alive.length?kd(alive.map(s=>s.x),alive.map(s=>s.y)):null}
+function shade(x,y){if(!inMask(landMask,x,y))return false;if(!inMask(areaMask,x,y))return true;for(const g of geo)if(!g(x,y))return true;return false}
+
+/* ---------- hider ---------- */
+function hiderStation(){if(!f.h)return[null,Infinity];const[x,y]=PX(...f.h),mods=S.settings.modes||[];let b=null,bd=Infinity;
+  for(const s of stations){if(!s.m.some(m=>mods.includes(m)))continue;const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;b=s}}return[b,bd]}
+function fitsHider(q){if(!f.h)return null;const P=qPred(q);if(!P)return null;if(P.g){const[x,y]=PX(...f.h);return P.g(x,y)}const[s]=hiderStation();return s?P.s(s):null}
+const POS={radar:'yes',thermo:'hotter',match:'yes',measure:'closer'},NEG={radar:'no',thermo:'colder',match:'no',measure:'further'};
+function draftQ(a){let q=null;
+  if(f.k==='radar'&&f.p)q={k:'radar',p:f.p,r:f.r,a};
+  if(f.k==='thermo'&&f.p1&&f.p2)q={k:'thermo',p1:f.p1,p2:f.p2,a};
+  if(f.k==='measure'&&f.p){const[x,y]=PX(...f.p);q={k:'measure',c:f.c,p:f.p,a,d:Math.round(feat(f.c).near(x,y)[0])}}
+  if(f.k==='match'){if(f.mc==='line'){if(f.line)q={k:'match',c:'line',line:f.line,a}}else if(f.mc==='namelen'){if(+f.nl>0)q={k:'match',c:'namelen',nl:+f.nl,a}}
+    else if(f.p){const[x,y]=PX(...f.p);q={k:'match',c:f.mc,a,p:f.p,ref:(f.mc==='lga'||f.mc==='suburb')?(regionAt(f.mc,x,y)?.n||''):feat(f.mc).name(feat(f.mc).near(x,y)[1])}}}
+  return q}
+function hiderAnswer(){const q=draftQ(POS[f.k]);if(!q||!f.h)return null;const ok=fitsHider(q);if(ok==null)return null;q.a=ok?POS[f.k]:NEG[f.k];return q}
+
+/* ---------- gps ---------- */
+function startGps(){if(!navigator.geolocation){gpsState='none';return}gpsState='wait';
+  try{navigator.geolocation.watchPosition(p=>{gps=[+p.coords.latitude.toFixed(6),+p.coords.longitude.toFixed(6),p.coords.accuracy];gpsState='on';onGps()},
+    e=>{gpsState=e.code===1?'denied':'error';if(tab==='ask'&&!busy())render()},{enableHighAccuracy:true,maximumAge:5000,timeout:30000})}catch(e){gpsState='none'}}
+const busy=()=>{const a=document.activeElement;return a&&$('#pane').contains(a)&&/INPUT|SELECT/.test(a.tagName)};
+function onGps(){const ll=[gps[0],gps[1]];
+  if(!gpsL){gpsL=[L.circle(ll,{renderer:qR,radius:gps[2],color:'#2f7de1',weight:1,fillColor:'#2f7de1',fillOpacity:.12,interactive:false}).addTo(map),L.circleMarker(ll,{renderer:qR,radius:7,color:'#fff',weight:3,fillColor:'#2f7de1',fillOpacity:1,interactive:false}).addTo(map)]}
+  else{gpsL[0].setLatLng(ll).setRadius(gps[2]);gpsL[1].setLatLng(ll)}
+  const moved=!lastGps||Math.hypot(...PX(...ll).map((v,i)=>v-PX(...lastGps)[i]))>8;if(!moved)return;lastGps=ll;
+  const keys=role==='hider'?['h']:['p','p1','p2'];let ch=false;for(const k of keys)if(f.auto[k]){f[k]=ll;ch=true}
+  if(role==='hider'&&f.auto.h)saveH();
+  if(ch){drawQs();if((tab==='ask'||tab==='log'&&role==='hider')&&!busy())render()}}
+function locate(){if(gps)map.flyTo([gps[0],gps[1]],Math.max(map.getZoom(),15));else if(gpsState==='denied'||gpsState==='none')toast(inClaude()?'Location is blocked inside Claude. Open the GitHub version to use GPS.':'Location is off. Allow location for this site in your browser settings.');else toast('Waiting for a GPS fix…')}
+const inClaude=()=>!!(window.claude&&window.claude.use);
+
+/* ---------- map ---------- */
+let col={},veil,zoneL,qL,draftL,lblL,baseL=[],stMarks=[];
+function cssCol(v){const p=document.createElement('i');p.style.color=`var(${v})`;document.body.append(p);const c=getComputedStyle(p).color;p.remove();return c}
+function readCols(){['--land','--park','--road','--rail','--acc','--ink','--mute','--sea','--veil','--card'].forEach(v=>col[v.slice(2)]=cssCol(v))}
+function drawBase(){baseL.forEach(l=>l.remove());baseL=[];const r=L.canvas({padding:.4});const add=l=>{baseL.push(l.addTo(map))};
+  add(L.polygon(B.land.map(p=>p.map(dec)),{renderer:r,stroke:false,fillColor:col.land,fillOpacity:1,interactive:false}));
+  add(L.polygon(B.parks.map(p=>p.map(dec)),{renderer:r,stroke:false,fillColor:col.park,fillOpacity:1,interactive:false}));
+  add(L.polyline(B.roads.primary.map(dec),{renderer:r,color:col.road,weight:1.6,interactive:false}));
+  add(L.polyline(B.roads.trunk.concat(B.roads.motorway).map(dec),{renderer:r,color:col.road,weight:2.6,interactive:false}));
+  add(L.polygon(F.lga.flatMap(g=>g.p).map(p=>p.map(dec)),{renderer:r,fill:false,color:col.mute,weight:1,dashArray:'4 4',opacity:.6,interactive:false}));
+  add(L.polyline(B.rail.rail.map(dec),{renderer:r,color:col.rail,weight:1.8,interactive:false}));
+  add(L.polyline(B.rail.subway.map(dec),{renderer:r,color:'#168388',weight:2,interactive:false}));
+  add(L.polyline(B.rail.light_rail.map(dec),{renderer:r,color:'#c0392b',weight:1.6,interactive:false}))}
+const Veil=L.GridLayer.extend({createTile(c){const t=document.createElement('canvas');t.width=t.height=256;if(!ready)return t;const g=t.getContext('2d'),S=4,N=64,nw=c.scaleBy(L.point(256,256)),xs=[],ys=[];
+  for(let i=0;i<N;i++){const ll=map.unproject(L.point(nw.x+i*S+2,nw.y+i*S+2),c.z);xs[i]=(ll.lng-LON0)*KX;ys[i]=(ll.lat-LAT0)*KY}
+  g.fillStyle=col.veil;for(let j=0;j<N;j++){let run=-1;for(let i=0;i<=N;i++){const bad=i<N&&shade(xs[i],ys[j]);if(bad&&run<0)run=i;if(!bad&&run>=0){g.fillRect(run*S,j*S,(i-run)*S,S);run=-1}}}return t}});
+function drawZones(){zoneL.clearLayers();const R=zoneR();
+  for(const s of alive)L.circle([s.lat,s.lon],{radius:R,renderer:zR,color:col.acc,weight:1.5,fillColor:col.acc,fillOpacity:.06,interactive:false}).addTo(zoneL);
+  stMarks.forEach(({s,m})=>m.setStyle(s.alive?{radius:5,color:col.card,weight:2,fillColor:col.acc,fillOpacity:1}:s.cand?{radius:3.5,color:col.card,weight:1,fillColor:col.mute,fillOpacity:.9}:{radius:2.5,color:col.card,weight:0,fillColor:col.mute,fillOpacity:.45}));
+  labels()}
+function labels(){lblL.clearLayers();const z=map.getZoom();if(z<13)return;const b=map.getBounds().pad(.2);
+  for(const s of stations){if(!(s.alive||z>=15&&s.cand))continue;if(!b.contains([s.lat,s.lon]))continue;
+    L.marker([s.lat,s.lon],{interactive:false,keyboard:false,icon:L.divIcon({className:'lbl'+(s.alive?'':' dead'),html:'<span>'+esc(s.n)+'</span>',iconSize:null})}).addTo(lblL)}}
+function drawQs(){qL.clearLayers();const o={renderer:qR,interactive:false};
+  for(const q of activeQs()){
+    if(q.k==='radar'){L.circle(q.p,{...o,radius:q.r,color:col.ink,weight:1.5,dashArray:'6 5',fill:false}).addTo(qL);pin(q.p,qL)}
+    else if(q.k==='thermo'){L.polyline([q.p1,q.p2],{...o,color:col.ink,weight:2,dashArray:'2 5'}).addTo(qL);pin(q.p1,qL);pin(q.p2,qL,true)}
+    else if(q.p)pin(q.p,qL)}
+  draftL.clearLayers();['p','p1','p2'].forEach(k=>f[k]&&!(f.auto[k]&&gps&&role==='seeker')&&L.circleMarker(f[k],{renderer:qR,radius:8,color:col.card,weight:3,fillColor:col.ink,fillOpacity:1,interactive:false}).addTo(draftL));
+  if(role==='hider'&&f.h){L.circleMarker(f.h,{renderer:qR,radius:11,color:col.ink,weight:3,fillColor:col.acc,fillOpacity:1,interactive:false}).addTo(draftL);L.circle(f.h,{renderer:qR,radius:zoneR(),color:col.ink,weight:2,dashArray:'3 4',fill:false,interactive:false}).addTo(draftL)}}
+const pin=(p,l,end)=>L.circleMarker(p,{renderer:qR,radius:end?5:4,color:col.ink,weight:2,fillColor:end?col.ink:col.card,fillOpacity:1,interactive:false}).addTo(l);
+let zR,qR;
+function refresh(){if(!ready)return;compile();veil.redraw();drawZones();drawQs();
+  $('#count').innerHTML=alive.length+'<small>of '+cands+' zones</small>';$('#nq').textContent=Object.keys(S.qs).length;if(tab!=='ask')render()}
+
+/* ---------- popups ---------- */
+function popFor(s){const d=document.createElement('div');d.className='pop';const man=Object.values(S.qs).find(q=>q.k==='manual'&&q.s===s.key);
+  d.innerHTML=`<b>${esc(s.n)}</b><div class="note" style="margin-top:4px">${s.m.map(m=>MODES[m]).join(' · ')}${s.l.length?' — '+esc(s.l.join(', ')):''}</div>
+  <div style="margin-top:6px;font-weight:600;color:${s.alive?'var(--acc)':'var(--mute)'}">${s.alive?'Zone still possible':s.cand?'Zone ruled out':'Not in play'}</div>
+  <div class="row">${role==='hider'?'<button class="btn sm" data-p="mine">My spot</button><button class="btn sm" data-p="here">Seeker here</button>':'<button class="btn sm" data-p="here">I\'m here</button>'}${s.cand?`<button class="btn sm" data-p="man">${man?'Restore zone':'Rule out zone'}</button>`:''}</div>`;
+  d.addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;
+    if(b.dataset.p==='mine'){f.armed='h';setLoc([s.lat,s.lon],s);map.closePopup()}
+    else if(b.dataset.p==='here'){if(f.armed==='h')f.armed=null;setLoc([s.lat,s.lon],s);map.closePopup()}
+    else{if(man)delQ(man.id,true);else putQ({k:'manual',s:s.key,name:s.n});map.closePopup()}});return d}
+
+/* ---------- UI ---------- */
+function setLoc(p,s){const k=f.armed||(role==='hider'&&!f.h?'h':f.k==='thermo'?(f.p1&&!f.auto.p1?'p2':'p1'):'p');f[k]=p;f.auto[k]=false;f.armed=null;if(k==='h')saveH();if(s&&f.k==='match'&&f.mc==='namelen')f.nl=letters(s.n);hint();if(tab!=='ask')selTab('ask');else render();drawQs()}
+function hint(){const h=$('#hint');h.textContent=f.armed?(f.armed==='h'?'Tap the map where you are hiding':role==='hider'?'Tap the map at the seeker\'s pin':'Tap the map where you are'):'';h.classList.toggle('on',!!f.armed)}
+function gpsOk(k){return role==='hider'?k==='h':k!=='h'}
+function locRow(k,lab){const v=f[k],live=f.auto[k]&&gps&&gpsOk(k)&&v;
+  const g=gpsOk(k)&&gpsState!=='none'?`<button class="btn ${live?'on':''}" data-a="gps" data-k="${k}">${k==='p1'?'GPS now':live?'GPS on':'Use GPS'}</button>`:'';
+  return`<div class="fld"><span class="lab">${lab}${live?' · live GPS':''}</span><div class="loc"><span class="v ${v?'':'empty'}">${v?esc(where(v)):gpsOk(k)&&f.auto[k]&&gpsState==='wait'?'Waiting for GPS…':'Not set'}</span>${g}<button class="btn ${f.armed===k?'on':''}" data-a="arm" data-k="${k}">${f.armed===k?'Tap map…':'Tap map'}</button></div>
+  <input list="stl" data-st="${k}" placeholder="…or type a station" style="margin-top:6px" autocomplete="off"></div>`}
+function gpsNote(){if(gpsState==='denied'||gpsState==='none')return`<p class="note">${inClaude()?`GPS is blocked inside Claude. For live location open <a href="${GH}" target="_blank" rel="noopener">the GitHub version</a>.`:'Location is off for this site. Allow it in your browser settings to use GPS.'}</p>`;return''}
+function preview(){const p=f.p;
+  if(f.k==='radar'&&p)return`Radar of ${fmtD(f.r)} around your spot.`;
+  if(f.k==='thermo'&&f.p1&&f.p2){const d=Math.hypot(...PX(...f.p1).map((v,i)=>v-PX(...f.p2)[i]));const need=f.tr;return`You moved ${fmtD(d)}${d<need?` — short of ${fmtD(need)}, keep going before asking.`:'.'}`}
+  if(f.k==='measure'&&p){const[x,y]=PX(...p),[d,id]=feat(f.c).near(x,y),n=feat(f.c).name(id);return`${role==='hider'?'Seeker\'s':'Your'} distance to the nearest ${lc(f.c)}${n?` (${esc(n)})`:''}: <b>${fmtD(d)}</b>`}
+  if(f.k==='match'){if(f.mc==='line')return f.line?`Yes keeps only stations on ${esc(f.line)}.`:'';
+    if(f.mc==='namelen')return f.nl?`Your station name has <b>${+f.nl}</b> letters (spaces and punctuation not counted).`:'';
+    if(!p)return'';const[x,y]=PX(...p);if(f.mc==='lga'||f.mc==='suburb'){const R=regionAt(f.mc,x,y);return R?`${role==='hider'?'Seeker\'s':'Your'} ${lc(f.mc)}: <b>${esc(R.n)}</b>`:'You are outside the mapped areas.'}
+    const[d,id]=feat(f.mc).near(x,y);return`${role==='hider'?'Seeker\'s':'Your'} nearest ${lc(f.mc)}: <b>${esc(feat(f.mc).name(id))}</b> (${fmtD(d)})`}
+  return''}
+function canAsk(){if(f.k==='radar')return f.p&&f.r>0;if(f.k==='thermo')return f.p1&&f.p2;if(f.k==='measure')return!!f.p;
+  if(f.mc==='line')return!!f.line;if(f.mc==='namelen')return+f.nl>0;return!!f.p}
+function askPane(){const K=[['radar','Radar'],['thermo','Thermo'],['match','Matching'],['measure','Measuring']];
+  let h='';
+  if(role==='hider'){const[hs,hd]=hiderStation();h+=`<div class="fld" style="margin-top:0">`+locRow('h','Your hiding spot (stays on this phone)').slice(17);
+    if(f.h&&hs)h+=`<div class="prev" style="margin-top:8px">${hd<=zoneR()?`Your zone: <b>${esc(hs.n)}</b> (${fmtD(hd)} from the station)`:`You're ${fmtD(hd)} from <b>${esc(hs.n)}</b> — outside every hiding zone.`}${hs.cand&&!hs.alive?'<br>The shared map has already ruled your zone out. Check the log for a wrong answer.':''}</div>`;
+    h+=`<p class="lab" style="margin-top:16px">The seekers' question</p>`}
+  h+=`<div class="seg">${K.map(([k,l])=>`<button data-a="k" data-k="${k}" aria-pressed="${f.k===k}">${l}</button>`).join('')}</div>`;
+  const me=role==='hider'?'Seeker\'s location':'Your location';
+  if(f.k==='radar'){h+=locRow('p',me)+`<div class="fld"><span class="lab">Radar distance</span><div class="chips">${U().radar.map(([m,l])=>`<button class="btn ${Math.abs(f.r-m)<1?'on':''}" data-a="r" data-v="${m}">${l}</button>`).join('')}</div>
+    <input type="number" inputmode="decimal" min="0" step="0.1" id="rkm" placeholder="Custom distance in ${S.settings.units==='mi'?'miles':'km'}" style="margin-top:6px" value="${U().radar.some(([m])=>Math.abs(f.r-m)<1)?'':+(f.r/(S.settings.units==='mi'?MI:1000)).toFixed(2)}"></div>`}
+  if(f.k==='thermo'){h+=`<div class="fld"><span class="lab">Thermometer distance</span><div class="chips">${U().thermo.map(([m,l])=>`<button class="btn ${Math.abs(f.tr-m)<1?'on':''}" data-a="tr" data-v="${m}">${l}</button>`).join('')}</div></div>`+locRow('p1',role==='hider'?'Seeker\'s start':'Start (where you asked)')+locRow('p2',role==='hider'?'Seeker\'s end':'End (where you are now)')}
+  if(f.k==='match'){h+=`<div class="fld"><label for="mc">Is your nearest … the same as mine?</label><select id="mc">${MATCH.map(c=>`<option value="${c}" ${f.mc===c?'selected':''}>${CAT[c]}</option>`).join('')}</select></div>`;
+    if(f.mc==='line')h+=`<div class="fld"><label for="ln">Line you are riding</label><select id="ln"><option value="">Choose a line</option>${lines.map(l=>`<option value="${esc(l.ref)}" ${f.line===l.ref?'selected':''}>${esc(l.ref)} · ${esc(l.name)}</option>`).join('')}</select></div>`;
+    else if(f.mc==='namelen')h+=`<div class="fld"><span class="lab">Your station</span><input list="stl" data-st="nl" placeholder="Type your station" autocomplete="off"><input type="number" id="nl" min="1" placeholder="or letter count" value="${esc(f.nl)}" style="margin-top:6px"></div>`;
+    else h+=locRow('p',me)}
+  if(f.k==='measure')h+=`<div class="fld"><label for="mc2">Compared to me, are you closer to or further from the nearest …</label><select id="mc2">${MEAS.map(c=>`<option value="${c}" ${f.c===c?'selected':''}>${CAT[c]}</option>`).join('')}</select></div>`+locRow('p',me);
+  const pv=preview();if(pv)h+=`<div class="prev">${pv}</div>`;
+  const A={radar:[['yes','Yes · inside'],['no','No · outside']],thermo:[['hotter','Hotter'],['colder','Colder']],match:[['yes','Yes · same'],['no','No · different']],measure:[['closer','Closer'],['further','Further']]}[f.k];
+  const ok=canAsk();
+  if(role==='hider'){const q=hiderAnswer(),lab=q&&A.find(x=>x[0]===q.a)[1];
+    h+=q?`<div class="ansbig"><span class="lab">Your answer</span><b>${lab}</b></div><div class="ans" style="grid-template-columns:1fr"><button class="btn" data-a="ans" data-v="${q.a}">Log this answer for the seekers</button></div>`
+      :`<p class="note">${f.h?'Set the seeker\'s details above to work out your answer.':'Set your hiding spot first.'}</p>`}
+  else h+=`<span class="lab" style="margin-top:16px">Hider's answer</span><div class="ans">${A.map(([v,l])=>`<button class="btn ${v===A[0][0]?'pri':''}" data-a="ans" data-v="${v}" ${ok?'':'disabled'}>${l}</button>`).join('')}</div>`;
+  h+=gpsNote();
+  if(f.k==='match'&&['line','namelen'].includes(f.mc))h+=`<p class="note">This one is checked against stations: a whole zone stays or goes.</p>`;
+  if(f.k==='measure'&&f.c==='coast')h+=`<p class="note">Coastline means the open ocean and Botany Bay shore. Harbour and river shores count under Body of water.</p>`;
+  return h}
+function summary(q){const t={radar:'Radar',thermo:'Thermo',match:'Match',measure:'Measure',manual:'Manual'}[q.k];let s='',a='';
+  if(q.k==='radar'){s=fmtD(q.r)+' radar';a=q.a==='yes'?'Inside':'Outside'}
+  if(q.k==='thermo'){s='Thermometer, '+fmtD(Math.hypot(...PX(...q.p1).map((v,i)=>v-PX(...q.p2)[i])));a=q.a==='hotter'?'Hotter':'Colder'}
+  if(q.k==='match'){s=CAT[q.c]+(q.c==='line'?' '+q.line:q.c==='namelen'?' ('+q.nl+' letters)':q.ref?': '+q.ref:'');a=q.a==='yes'?'Same':'Different'}
+  if(q.k==='measure'){s=CAT[q.c]+(q.d!=null?' ('+fmtD(q.d)+')':'');a=q.a==='closer'?'Closer':'Further'}
+  if(q.k==='manual'){s=q.name+' zone';a='Ruled out'}
+  return{t,s,a,w:q.k==='thermo'?where(q.p2):q.p?where(q.p):''}}
+function ago(ts){const m=Math.round((Date.now()-ts)/60000);return m<1?'just now':m<60?m+' min ago':Math.floor(m/60)+' h '+(m%60)+' min ago'}
+function logPane(){const qs=Object.values(S.qs).sort((a,b)=>b.ts-a.ts);if(!qs.length)return'<p class="empty">No questions yet. Ask one and every shaded area is somewhere the hider can\'t be.</p>';
+  return'<ul class="log">'+qs.map(q=>{const m=summary(q);return`<li class="${q.on===false?'off':''}"><span class="tag">${m.t}</span><div><div class="t">${esc(m.s)} · <span class="pill">${m.a}</span></div><div class="s">${esc(m.w)}${m.w?' · ':''}${ago(q.ts)}</div>${role==='hider'&&q.on!==false?(c=>c==null?'':`<div class="fit ${c?'y':'n'}">${c?'✓ Fits your spot':'✗ Doesn\'t fit your spot — check this answer'}</div>`)(fitsHider(q)):''}</div>
+  <div class="acts"><button class="btn sm" data-a="tog" data-id="${esc(q.id)}">${q.on===false?'Show':'Hide'}</button><button class="btn sm" data-a="del" data-id="${esc(q.id)}" aria-label="Delete">✕</button></div></li>`}).join('')+'</ul><p class="note">Hide a question to see the map without it. Everyone sees the same log.'+(role==='hider'?' Ticks are checked against your hiding spot on this phone only.':'')+'</p>'}
+function zonesPane(){if(!alive.length)return`<p class="empty">${cands?'No zones fit every answer. Check the log for a wrong answer.':'No stations in play. Check transit types and game area in Game.'}</p>`;
+  return`<p class="lab">${alive.length} hiding zone${alive.length>1?'s':''} still possible — tap one to fly there</p><div class="zl">`+alive.slice().sort((a,b)=>a.n.localeCompare(b.n)).map(s=>`<button data-a="fly" data-key="${esc(s.key)}"><b>${esc(s.n)}</b><small>${s.m.map(m=>MODES[m]).join(' · ')}${s.l.length?' · '+esc(s.l.slice(0,4).join(' ')):''}</small></button>`).join('')+'</div>'}
+let confirmNew=false;
+function gamePane(){const st=S.settings;const all=!st.area||!st.area.length;
+  return`<div class="fld" style="margin-top:0"><span class="lab">This phone is</span><div class="seg" style="grid-template-columns:1fr 1fr"><button data-a="role" data-k="seeker" aria-pressed="${role==='seeker'}">Seeker</button><button data-a="role" data-k="hider" aria-pressed="${role==='hider'}">Hider</button></div>
+  <p class="note">Hider mode works out the answer to each question from your hiding spot. Your spot is never shared.</p></div>
+  <div class="fld"><label for="gunits">Units</label><select id="gunits">${Object.entries(UNITS).map(([k,v])=>`<option value="${k}" ${(st.units||'km')===k?'selected':''}>${v.l}</option>`).join('')}</select></div>
+  <div class="fld"><label for="gsize">Game size</label><select id="gsize">${Object.entries(SIZES).map(([k,v])=>`<option value="${k}" ${st.size===k?'selected':''}>${v} — zones ${fmtD(zoneR(k))} around a station</option>`).join('')}</select></div>
+  <div class="fld"><label for="gzr">Hiding zone radius (${st.units==='mi'?'miles':'km'})</label><div class="loc"><input type="number" id="gzr" inputmode="decimal" min="0.05" step="0.05" value="${+(zoneR()/(st.units==='mi'?MI:1000)).toFixed(3)}" style="flex:1 1 120px">${st.zr>0?'<button class="btn" data-a="zrreset">Use size default</button>':''}</div>
+  <p class="note">${st.zr>0?'Custom radius in use for everyone.':`Default for a ${SIZES[st.size].toLowerCase()} game. Type a number to change it.`}</p></div>
+  <div class="fld"><span class="lab">Transit that counts</span>${Object.entries(MODES).map(([k,l])=>`<label class="chk"><input type="checkbox" data-mode="${k}" ${st.modes.includes(k)?'checked':''}> ${l} <span class="note" style="margin:0">(${stations.filter(s=>s.m.includes(k)).length})</span></label>`).join('')}</div>
+  <div class="fld"><span class="lab">Game area — councils included${all?' (all)':' ('+st.area.length+')'}</span><div class="chips" style="margin-bottom:6px"><button class="btn sm" data-a="aall">Whole map</button></div>
+  <div class="cols">${regions.lga.map(r=>`<label class="chk"><input type="checkbox" data-area="${esc(r.n)}" ${!all&&st.area.includes(r.n)?'checked':''}> ${esc(r.n)}</label>`).join('')}</div><p class="note">Tick councils to limit the map. With none ticked, the whole map is in play.</p></div>
+  <div class="fld"><span class="lab">Sharing</span><p class="note" style="margin-top:0">${db?'Live: every phone with this page open sees the same questions and settings. Share the page and give seekers access to contribute.':inClaude()?'This device only: shared sync isn\'t available here, so questions stay on this phone.':`This copy keeps questions on this phone only. For live sharing between phones use the Claude version.`}</p></div>
+  <div class="fld"><button class="btn ${confirmNew?'pri':''}" data-a="new">${confirmNew?'Tap again to clear all questions':'New round — clear questions'}</button></div>
+  <p class="note">Map data © OpenStreetMap contributors. Stations, parks and places are from OpenStreetMap and may be missing or out of date; check anything that decides a zone.</p>`}
+function render(){const p=$('#pane');p.innerHTML={ask:askPane,log:logPane,zones:zonesPane,game:gamePane}[tab]()}
+function selTab(t){if(t===tab&&innerWidth<900){$('#sheet').classList.toggle('min');return}$('#sheet').classList.remove('min');tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));if(t!=='ask'){f.armed=null;hint()}render()}
+
+/* ---------- data ops ---------- */
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+function saveLocal(){try{localStorage.setItem('jlseek',JSON.stringify(S))}catch(e){}}
+async function putQ(q){q.id=q.id||uid();q.ts=q.ts||Date.now();q.on=q.on!==false;S.qs[q.id]=q;refresh();
+  if(db){try{await qref.doc(q.id).set(q)}catch(e){toast('Not synced: '+e.message)}}else saveLocal()}
+let undoQ=null;
+async function delQ(id,quiet){const q=S.qs[id];if(!q)return;delete S.qs[id];refresh();if(!quiet){undoQ=q;toast('Question deleted',true)}
+  if(db){try{await qref.doc(id).delete()}catch(e){toast('Not synced: '+e.message)}}else saveLocal()}
+async function setSettings(p){S.settings={...S.settings,...p};refresh();render();if(db){try{await sref.set(S.settings)}catch(e){toast('Not synced: '+e.message)}}else saveLocal()}
+let tt;function toast(m,undo){$('#tmsg').textContent=m;$('#tundo').style.display=undo?'':'none';$('#toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('#toast').classList.remove('on'),undo?6000:3500)}
+$('#tundo').onclick=()=>{if(undoQ){const q=undoQ;undoQ=null;putQ(q)}$('#toast').classList.remove('on')};
+
+/* ---------- events ---------- */
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)selTab(b.dataset.tab)});
+$('#pane').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const a=b.dataset.a;
+  if(a==='k'){f.k=b.dataset.k;f.armed=null;hint()}
+  if(a==='arm'){f.armed=f.armed===b.dataset.k?null:b.dataset.k;hint()}
+  if(a==='gps'){const k=b.dataset.k;if(gps){f[k]=[gps[0],gps[1]];f.auto[k]=k!=='p1';if(k==='h')saveH()}else{f.auto[k]=k!=='p1';locate()}}
+  if(a==='role'){setRole(b.dataset.k);return}
+  if(a==='r')f.r=+b.dataset.v;
+  if(a==='tr')f.tr=+b.dataset.v;
+  if(a==='ans'){const q=draftQ(b.dataset.v);if(!q)return;q.by=role;
+    putQ(q);toast('Saved — map updated');if(f.k==='thermo'&&role==='seeker'){f.p1=f.p2;f.auto.p1=false;if(!f.auto.p2)f.p2=null}}
+  if(a==='tog'){const q=S.qs[b.dataset.id];if(q)putQ({...q,on:q.on===false})}
+  if(a==='del')delQ(b.dataset.id);
+  if(a==='fly'){const s=stations.find(x=>x.key===b.dataset.key);if(s){map.flyTo([s.lat,s.lon],15);if(innerWidth<900)$('#sheet').classList.add('min')}}
+  if(a==='zrreset'){setSettings({zr:0});return}
+  if(a==='aall'){setSettings({area:[]});return}
+  if(a==='new'){if(!confirmNew){confirmNew=true;render();setTimeout(()=>{confirmNew=false;if(tab==='game')render()},4000);return}
+    confirmNew=false;const ids=Object.keys(S.qs);S.qs={};refresh();if(db)ids.forEach(id=>qref.doc(id).delete().catch(()=>{}));else saveLocal();toast('New round started')}
+  render();drawQs()});
+$('#pane').addEventListener('change',e=>{const t=e.target;
+  if(t.dataset.st){const v=t.value.trim().toLowerCase();const s=stations.find(x=>(x.n+' · '+x.m.map(m=>MODES[m]).join('/')).toLowerCase()===v)||stations.find(x=>x.n.toLowerCase()===v);
+    if(s){if(t.dataset.st==='nl'){f.nl=letters(s.n);render()}else{f.armed=t.dataset.st;setLoc([s.lat,s.lon],s)}map.panTo([s.lat,s.lon])}return}
+  if(t.id==='rkm'){const v=parseFloat(t.value);if(v>0)f.r=v*(S.settings.units==='mi'?MI:1000)}
+  if(t.id==='gunits'){f.r=t.value==='mi'?MI:1000;f.tr=t.value==='mi'?MI/2:1000;setSettings({units:t.value});return}
+  if(t.id==='mc')f.mc=t.value;if(t.id==='mc2')f.c=t.value;if(t.id==='ln')f.line=t.value;if(t.id==='nl')f.nl=t.value;
+  if(t.id==='gsize'){setSettings({size:t.value});return}
+  if(t.id==='gzr'){const v=parseFloat(t.value);if(v>0)setSettings({zr:Math.round(v*(S.settings.units==='mi'?MI:1000))});return}
+  if(t.dataset.mode){const m=new Set(S.settings.modes);t.checked?m.add(t.dataset.mode):m.delete(t.dataset.mode);setSettings({modes:[...m]});return}
+  if(t.dataset.area){const all=!S.settings.area||!S.settings.area.length;const s=new Set(all?[]:S.settings.area);t.checked?s.add(t.dataset.area):s.delete(t.dataset.area);setSettings({area:[...s]});return}
+  render();drawQs()});
+
+/* ---------- boot ---------- */
+async function boot(){
+  try{const l=JSON.parse(localStorage.getItem('jlseek')||'null');if(l&&l.qs)S={settings:{...DEF,...l.settings},qs:l.qs}}catch(e){}
+  const [b,fe]=await Promise.all([fetch('data/base.json').then(r=>r.json()),fetch('data/features.json').then(r=>r.json())]);B=b;F=fe;
+  const[W,So,E,N]=B.bbox;const[x0,y0]=PX(So,W),[x1,y1]=PX(N,E);MXmin=x0;MYmin=y0;MW=Math.ceil((x1-x0)/MR);MH=Math.ceil((y1-y0)/MR);
+  stations=F.stations.map(s=>{const[x,y]=PX(s.lat,s.lon);return{...s,x,y,key:s.n+'|'+s.t}});
+  lines=F.lines.slice().sort((a,b)=>a.ref.localeCompare(b.ref,undefined,{numeric:true}));
+  regions.lga=F.lga.map(r=>({n:r.n,polys:r.p.map(projPoly)}));regions.suburb=F.suburb.map(r=>({n:r.n,polys:r.p.map(projPoly)}));
+  $('#stl').innerHTML=stations.map(s=>`<option value="${esc(s.n+' · '+s.m.map(m=>MODES[m]).join('/'))}">`).join('');
+  readCols();
+  map=L.map('map',{zoomControl:innerWidth>=900,preferCanvas:true,minZoom:10,maxZoom:17,maxBounds:[[So-.05,W-.08],[N+.05,E+.08]],attributionControl:true}).setView([-33.875,151.12],11);
+  map.attributionControl.setPrefix(false).addAttribution('© OpenStreetMap contributors');
+  [['veil',420],['qs',430],['zones',440]].forEach(([n,z])=>{map.createPane(n).style.zIndex=z;map.getPane(n).style.pointerEvents='none'});
+  drawBase();
+  veil=new Veil({pane:'veil',updateWhenZooming:false,keepBuffer:1}).addTo(map);
+  zR=L.canvas({pane:'zones',padding:.4});qR=L.canvas({pane:'qs',padding:.4});
+  zoneL=L.layerGroup().addTo(map);qL=L.layerGroup().addTo(map);draftL=L.layerGroup().addTo(map);lblL=L.layerGroup().addTo(map);
+  const sR=L.canvas({padding:.4});map.createPane('st').style.zIndex=450;const stR=L.canvas({pane:'st',padding:.4});
+  stMarks=stations.map(s=>{const m=L.circleMarker([s.lat,s.lon],{renderer:stR,radius:4,bubblingMouseEvents:false}).addTo(map);m.bindPopup(()=>popFor(s),{maxWidth:260});return{s,m}});
+  map.on('click',e=>{if(f.armed||tab==='ask'&&needsPoint())setLoc([+e.latlng.lat.toFixed(6),+e.latlng.lng.toFixed(6)])});
+  map.on('moveend zoomend',labels);
+  const Loc=L.Control.extend({onAdd(){const b=L.DomUtil.create('button','locbtn');b.type='button';b.title='Show my location';b.setAttribute('aria-label','Show my location');b.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';L.DomEvent.disableClickPropagation(b);b.onclick=locate;return b}});
+  new Loc({position:'bottomright'}).addTo(map);startGps();
+  const mq=matchMedia('(prefers-color-scheme: dark)');const re=()=>{readCols();drawBase();refresh()};mq.addEventListener?.('change',re);new MutationObserver(re).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  ready=true;$('#load').remove();$('#role').onclick=()=>setRole(role==='hider'?'seeker':'hider');if(role==='hider')f.auto.p=f.auto.p2=false;roleUi();refresh();connect()}
+function setRole(r){role=r;try{localStorage.setItem('jlrole',role)}catch(e){}f.armed=null;f.p=f.p1=f.p2=null;
+  const sk=role==='seeker';f.auto.p=f.auto.p2=sk;f.auto.p1=false;if(sk&&gps)f.p=f.p2=[gps[0],gps[1]];if(!sk&&f.auto.h&&gps){f.h=[gps[0],gps[1]];saveH()}hint();roleUi();drawQs()}
+function roleUi(){$('#role').textContent=role==='hider'?'Hider':'Seeker';$('#role').classList.toggle('hid',role==='hider');$('[data-tab=ask]').textContent=role==='hider'?'Answer':'Ask';render()}
+function needsPoint(){if(role==='hider'&&!f.h)return true;if(f.k==='thermo')return!f.p1||!f.p2;if(f.k==='match'&&['line','namelen'].includes(f.mc))return false;return!f.p}
+function connect(){const dot=$('#sync');let done=false;const tm=setTimeout(()=>{if(!done){dot.className='local';dot.title='This device only'}},10000);
+  const u=window.claude&&window.claude.use;if(!u){clearTimeout(tm);dot.className='local';dot.title='This device only';return}
+  window.claude.use('db').then(d=>{if(!d){done=true;clearTimeout(tm);dot.className='local';dot.title='This device only';if(tab==='game')render();return}
+    db=d;qref=db.collection('q');sref=db.doc('game/state');
+    sref.onSnapshot(s=>{done=true;clearTimeout(tm);dot.className='live';dot.title='Live sync on';if(s.exists){S.settings={...DEF,...s.data()};refresh();if(tab==='game')render()}},e=>{dot.className='local';toast('Sync error: '+e.message)});
+    qref.onSnapshot(qs=>{done=true;clearTimeout(tm);dot.className='live';const o={};qs.docs.forEach(x=>{const v=x.data();o[v.id||x.id]={...v,id:v.id||x.id}});S.qs=o;refresh();if(tab==='ask')render()},e=>{dot.className='local';toast('Sync error: '+e.message)});
+    if(tab==='game')render()}).catch(()=>{dot.className='local'})}
+boot().catch(e=>{$('#load').textContent='Map failed to load: '+e.message});
+}
+</script>
+</body>
+</html>
