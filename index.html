@@ -294,11 +294,29 @@ function popFor(s){const d=document.createElement('div');d.className='pop';const
 /* ---------- UI ---------- */
 function setLoc(p,s){const k=f.armed||(role==='hider'&&!f.h?'h':f.k==='thermo'?(f.p1&&!f.auto.p1?'p2':'p1'):'p');f[k]=p;f.auto[k]=false;f.armed=null;if(k==='h')saveH();if(s&&f.k==='match'&&f.mc==='namelen')f.nl=letters(s.n);hint();if(tab!=='ask')selTab('ask');else render();drawQs()}
 function hint(){const h=$('#hint');h.textContent=f.armed?(f.armed==='h'?'Tap the map where you are hiding':role==='hider'?'Tap the map at the seeker\'s pin':'Tap the map where you are'):'';h.classList.toggle('on',!!f.armed)}
+/* coordinates: "-33.89, 151.19", DMS, or a Google/Apple Maps link */
+function parseCoord(t){t=String(t||'').trim();if(!t)return null;try{t=decodeURIComponent(t)}catch(e){}
+  const ok=(a,b)=>Math.abs(a)<=90&&Math.abs(b)<=180?[+a.toFixed(6),+b.toFixed(6)]:null;let m;
+  if(m=t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/))return ok(+m[1],+m[2]);
+  if(m=t.match(/[?&](?:q|ll|sll|daddr|destination|query|center|coordinate)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i))return ok(+m[1],+m[2]);
+  if(m=t.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/))return ok(+m[1],+m[2]);
+  const d=[...t.matchAll(/(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′’]\s*)?(?:(\d+(?:\.\d+)?)\s*(?:["″”]|'')\s*)?([NSEW])/gi)];
+  if(d.length===2){let la=null,lo=null;for(const x of d){let n=+x[1]+(+x[2]||0)/60+(+x[3]||0)/3600;const h=x[4].toUpperCase();if(h==='S'||h==='W')n=-n;if(h==='N'||h==='S')la=n;else lo=n}if(la!=null&&lo!=null)return ok(la,lo)}
+  if(m=t.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*°?\s*([NS])?\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EW])?\s*\)?$/i)){
+    let a=+m[1],b=+m[3];if(/s/i.test(m[2]||''))a=-Math.abs(a);if(/w/i.test(m[4]||''))b=-Math.abs(b);if(Math.abs(a)>90&&Math.abs(b)<=90)[a,b]=[b,a];return ok(a,b)}
+  return null}
+function useInput(t,quiet){const k=t.dataset.st,raw=t.value.trim(),v=raw.toLowerCase();if(!raw)return;
+  const s=stations.find(x=>(x.n+' · '+x.m.map(m=>MODES[m]).join('/')).toLowerCase()===v)||stations.find(x=>x.n.toLowerCase()===v);
+  if(s){if(k==='nl'){f.nl=letters(s.n);render()}else{f.armed=k;setLoc([s.lat,s.lon],s)}map.panTo([s.lat,s.lon]);return}
+  if(k==='nl')return;const c=parseCoord(raw);
+  if(c){const[W,So,E,N]=B.bbox;f.armed=k;setLoc(c);map.panTo(c);toast(c[0]<So||c[0]>N||c[1]<W||c[1]>E?'Set — but that spot is outside the Sydney map':'Location set from coordinates');return}
+  if(quiet)return;
+  toast(/goo\.gl|maps\.app/i.test(raw)?'Short map links can\'t be opened here. Open the pin and copy its coordinates instead.':'Not a station or coordinates. Try "-33.8915, 151.1985" or a Google Maps link.')}
 function gpsOk(k){return role==='hider'?k==='h':k!=='h'}
 function locRow(k,lab){const v=f[k],live=f.auto[k]&&gps&&gpsOk(k)&&v;
   const g=gpsOk(k)&&gpsState!=='none'?`<button class="btn ${live?'on':''}" data-a="gps" data-k="${k}">${k==='p1'?'GPS now':live?'GPS on':'Use GPS'}</button>`:'';
   return`<div class="fld"><span class="lab">${lab}${live?' · live GPS':''}</span><div class="loc"><span class="v ${v?'':'empty'}">${v?esc(where(v)):gpsOk(k)&&f.auto[k]&&gpsState==='wait'?'Waiting for GPS…':'Not set'}</span>${g}<button class="btn ${f.armed===k?'on':''}" data-a="arm" data-k="${k}">${f.armed===k?'Tap map…':'Tap map'}</button></div>
-  <input list="stl" data-st="${k}" placeholder="…or type a station" style="margin-top:6px" autocomplete="off"></div>`}
+  <input list="stl" data-st="${k}" placeholder="…or a station, coordinates or map link" style="margin-top:6px" autocomplete="off" enterkeyhint="done"></div>`}
 function gpsNote(){if(gpsState==='denied'||gpsState==='none')return`<p class="note">${inClaude()?`GPS is blocked inside Claude. For live location open <a href="${GH}" target="_blank" rel="noopener">the GitHub version</a>.`:'Location is off for this site. Allow it in your browser settings to use GPS.'}</p>`;return''}
 function preview(){const p=f.p;
   if(f.k==='radar'&&p)return`Radar of ${fmtD(f.r)} around your spot.`;
@@ -398,9 +416,10 @@ $('#pane').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(
   if(a==='new'){if(!confirmNew){confirmNew=true;render();setTimeout(()=>{confirmNew=false;if(tab==='game')render()},4000);return}
     confirmNew=false;const ids=Object.keys(S.qs);S.qs={};refresh();if(db)ids.forEach(id=>qref.doc(id).delete().catch(()=>{}));else saveLocal();toast('New round started')}
   render();drawQs()});
+$('#pane').addEventListener('paste',e=>{const t=e.target;if(t.dataset&&t.dataset.st&&t.dataset.st!=='nl')setTimeout(()=>useInput(t,true),0)});
+$('#pane').addEventListener('keydown',e=>{const t=e.target;if(e.key==='Enter'&&t.dataset&&t.dataset.st){e.preventDefault();t.blur()}});
 $('#pane').addEventListener('change',e=>{const t=e.target;
-  if(t.dataset.st){const v=t.value.trim().toLowerCase();const s=stations.find(x=>(x.n+' · '+x.m.map(m=>MODES[m]).join('/')).toLowerCase()===v)||stations.find(x=>x.n.toLowerCase()===v);
-    if(s){if(t.dataset.st==='nl'){f.nl=letters(s.n);render()}else{f.armed=t.dataset.st;setLoc([s.lat,s.lon],s)}map.panTo([s.lat,s.lon])}return}
+  if(t.dataset.st){useInput(t);return}
   if(t.id==='rkm'){const v=parseFloat(t.value);if(v>0)f.r=v*(S.settings.units==='mi'?MI:1000)}
   if(t.id==='gunits'){f.r=t.value==='mi'?MI:1000;f.tr=t.value==='mi'?MI/2:1000;setSettings({units:t.value});return}
   if(t.id==='mc')f.mc=t.value;if(t.id==='mc2')f.c=t.value;if(t.id==='ln')f.line=t.value;if(t.id==='nl')f.nl=t.value;
